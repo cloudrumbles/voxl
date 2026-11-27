@@ -1,0 +1,54 @@
+name: Build Windows voxl.exe
+
+on:
+  push:
+    branches: [build-win]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-win:
+    runs-on: windows-latest
+    env:
+      VCPKGRS_TRIPLET: x64-windows-static-md
+      VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\vcpkg-cache,readwrite
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.93.0'
+      - uses: actions/cache@v4
+        with:
+          path: vcpkg-cache
+          key: vcpkg-${{ runner.os }}-x264-libyuv-opus-rel-v1
+      - name: Native libraries (vcpkg release-only) and esbuild
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vcpkg-cache | Out-Null
+          vcpkg install x264 libyuv opus --triplet $env:VCPKGRS_TRIPLET --overlay-triplets=triplets
+          "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+          npm install -g esbuild
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Build voxl.exe
+        run: cargo build --release --locked
+      - name: Verify binary
+        shell: pwsh
+        run: |
+          Get-Item target\release\voxl.exe | Select-Object Name, Length
+          (Get-FileHash target\release\voxl.exe -Algorithm SHA256).Hash
+          .\target\release\voxl.exe --help | Select-Object -First 15
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voxl-win
+          path: target/release/voxl.exe
+          retention-days: 7
